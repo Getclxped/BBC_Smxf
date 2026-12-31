@@ -15,23 +15,22 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
-      - name: Create Test Certificate and Build Signed Xbox Package
+      - name: Generate Placeholder Assets
         shell: pwsh
-        run: |
-          [xml]$manifest = Get-Content "src\BBCLauncher\Package.appxmanifest"
-          $publisher = $manifest.Package.Identity.Publisher
-          Write-Host "Using Publisher: $publisher"
-          $pfxPath = Join-Path $PWD "testcert.pfx"
-          $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature -FriendlyName "BBCLauncher Dev" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
-          $pwd = ConvertTo-SecureString -String "1234" -Force -AsPlainText
-          Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $pwd | Out-Null
-          ./scripts/Build-XboxPackage.ps1 -Configuration Release -Sign -CertificatePath $pfxPath -CertificatePassword "1234"
+        run: ./scripts/New-PlaceholderAssets.ps1
+
+      - name: Build Xbox Package
+        shell: pwsh
+        run: ./scripts/Build-XboxPackage.ps1 -Configuration Release
 
       - name: Upload Xbox MSIX Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: BBCLauncher-Xbox-Signed
-          path: artifacts/xbox/**/*
-
+          name: BBCLauncher-Xbox
+          path: |
+            **/*.msixbundle
+            **/*.msix
+            **/*.cer
+            local-test-files/certs/*
