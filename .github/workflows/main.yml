@@ -25,12 +25,66 @@ jobs:
         shell: pwsh
         run: ./scripts/Build-XboxPackage.ps1 -Configuration Release
 
-      - name: Upload Xbox MSIX Artifacts
+      - name: Sign MSIX Bundle in Workflow
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $bundle = Get-ChildItem -Recurse -Filter "*.msixbundle" | Select-Object -First 1
+          if (-not $bundle) {
+            throw "Aucun fichier .msixbundle trouvé après le build."
+          }
+
+          $certDir = Join-Path (Get-Location) "signed-cert"
+          New-Item -ItemType Directory -Force -Path $certDir | Out-Null
+          $pfxPath = Join-Path $certDir "BBCLauncher-Test.pfx"
+          $cerPath = Join-Path $certDir "BBCLauncher-Test.cer"
+          $password = ConvertTo-SecureString "bbc-xbox-dev" -AsPlainText -Force
+
+          # Récupère le Publisher du manifeste si disponible, sinon utilise un sujet générique
+          $subject = "CN=BBCLauncherDev"
+          $manifest = Get-ChildItem -Recurse -Filter "AppxManifest.xml" | Select-Object -First 1
+          if ($manifest) {
+            [xml]$xml = Get-Content $manifest.FullName
+            $pub = $xml.Package.Identity.Publisher
+            if ($pub) {
+              $subject = if ($pub.StartsWith("CN=")) { $pub } else { "CN=$pub" }
+            }
+          }
+
+          $cert = New-SelfSignedCertificate `
+            -Type Custom `
+            -Subject $subject `
+            -KeyUsage DigitalSignature `
+            -FriendlyName "BBC Launcher Xbox Dev Cert" `
+            -CertStoreLocation "Cert:\LocalMachine\My" `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+
+          Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $password | Out-Null
+          Export-Certificate -Cert $cert -FilePath $cerPath | Out-Null
+
+          Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation "Cert:\LocalMachine\Root" -Password $password | Out-Null
+          Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation "Cert:\LocalMachine\TrustedPeople" -Password $password | Out-Null
+
+          $signTool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits" -Recurse -Filter "signtool.exe" |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+
+          if (-not $signTool) {
+            throw "SignTool.exe introuvable sur le runner."
+          }
+
+          & $signTool sign /fd SHA256 /f $pfxPath /p "bbc-xbox-dev" $bundle.FullName
+          if ($LASTEXITCODE -ne 0) {
+            throw "SignTool a échoué avec le code $LASTEXITCODE."
+          }
+
+          Copy-Item $bundle.FullName -Destination (Join-Path $certDir $bundle.Name) -Force
+          Write-Host "Paquet signé avec succès : $($bundle.Name)"
+
+      - name: Upload Signed Xbox Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: BBCLauncher-Xbox
+          name: BBCLauncher-Xbox-Signed
           path: |
-            **/*.msixbundle
-            **/*.msix
-            **/*.cer
-            local-test-files/certs/*
+            signed-cert/*
