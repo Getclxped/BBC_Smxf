@@ -17,13 +17,16 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Build Xbox Package
+      - name: Create Test Certificate and Build Signed Xbox Package
         shell: pwsh
         run: |
-          ./scripts/Build-XboxPackage.ps1 -Configuration Release
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=BBCLauncher" -KeyUsage DigitalSignature -FriendlyName "BBCLauncher Dev" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          $pwd = ConvertTo-SecureString -String "1234" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "testcert.pfx" -Password $pwd | Out-Null
+          ./scripts/Build-XboxPackage.ps1 -Configuration Release -Sign -CertificatePath "testcert.pfx" -CertificatePassword "1234"
 
       - name: Upload Xbox MSIX Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: BBCLauncher-Xbox
+          name: BBCLauncher-Xbox-Signed
           path: artifacts/xbox/**/*
